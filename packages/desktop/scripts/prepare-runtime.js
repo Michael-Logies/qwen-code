@@ -235,11 +235,13 @@ async function installNodeRuntime(destination, desktopTarget) {
   // QWEN_DESKTOP_OFFLINE=1 the cached SHASUMS256.txt is reused instead, and a
   // missing archive fails with instructions rather than downloading. Released
   // Node distributions are immutable, so a cached checksum list stays
-  // authoritative. Without the flag the behavior is unchanged: the cached
-  // checksums are dropped and re-fetched, and the archive downloads on miss.
-  // One deliberate side effect: a networked run now persists the fetched
-  // checksum list into the cache, preparing the machine for later offline
-  // builds.
+  // authoritative. Without the flag the network fetch sequence and results
+  // are unchanged: the cached checksums are dropped and re-fetched, and the
+  // archive downloads on miss. Two deliberate, documented differences: a
+  // networked run now persists the fetched checksum list into the cache
+  // (preparing the machine for later offline builds), and a checksum list
+  // that does not name this archive aborts before the download instead of
+  // failing afterwards and deleting the cached archive.
   const offlineMode = process.env.QWEN_DESKTOP_OFFLINE === '1';
   const temporaryRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), 'qwen-desktop-node-'),
@@ -276,11 +278,18 @@ async function installNodeRuntime(destination, desktopTarget) {
         .split('\n')
         .some((line) => line.trimEnd().endsWith(` ${archiveName}`))
     ) {
+      const hint = offlineMode
+        ? `Replace the checksum list in ${cacheDir} (a networked run writes ` +
+          'it back) or point QWEN_DESKTOP_NODE_CACHE_DIR at a valid cache.'
+        : 'The freshly fetched list and the archive source disagree; ' +
+          'nothing was overwritten. Verify the archiveName/downloadRoot ' +
+          'pair for this Node version.';
       throw new Error(
-        `SHASUMS256.txt does not list ${archiveName}; the checksum list in ` +
-          `${cacheDir} belongs to another archive. Replace the checksum list ` +
-          '(a networked run writes it back) or point ' +
-          'QWEN_DESKTOP_NODE_CACHE_DIR at a valid cache.',
+        `SHASUMS256.txt does not list ${archiveName}; ` +
+          (offlineMode
+            ? `the checksum list in ${cacheDir} `
+            : 'the freshly fetched checksum list ') +
+          `belongs to another archive. ${hint}`,
       );
     }
     if (
@@ -418,7 +427,7 @@ function stageNodePty(desktopTarget) {
     throw new Error(
       `QWEN_DESKTOP_OFFLINE=1 requires ${specs.length} PTY tarballs in ` +
         `QWEN_DESKTOP_PTY_TARBALLS, got ${offlineTarballs.length}: ` +
-        `${process.env.QWEN_DESKTOP_PTY_TARBALLS}`,
+        `${process.env.QWEN_DESKTOP_PTY_TARBALLS ?? ''}`,
     );
   }
   if (offlineTarballs) {
