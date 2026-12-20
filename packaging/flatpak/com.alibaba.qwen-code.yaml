@@ -28,7 +28,6 @@ finish-args:
   - --share=ipc
   - --socket=x11
   - --socket=wayland
-  - --socket=fallback-x11
   - --device=dri
   # The app drives the bundled Qwen Code CLI, which talks to model providers
   # and similar network services on its own; the web shell also opens
@@ -36,16 +35,7 @@ finish-args:
   - --share=network
   # CLI configuration, sessions and projects live under the user's home.
   - --filesystem=home
-  # Desktop notifications and the login keyring (secret service), used by the
-  # desktop shell and the bundled CLI.
-  - --talk-name=org.freedesktop.Notifications
-  - --talk-name=org.freedesktop.secrets
 cleanup:
-  - /include
-  - /lib/pkgconfig
-  - /share/gir-1.0
-  - /share/doc
-  - /share/man
   # Build-only toolchains: both modules install into the app prefix solely
   # to compile the app; the bundled runtime under /app/share carries its own
   # Node.js, and nothing in the shipped binaries references these trees, so
@@ -222,6 +212,11 @@ modules:
         dest-filename: qwen-code-wrapper
         commands:
           - export QWEN_DESKTOP_RUNTIME_DIR=/app/share/com.alibaba.qwen-code/runtime/qwen-code
+          - # The in-app updater polls desktop-latest.json and would try to
+            # install an AppImage into the read-only /app; the hard off-switch
+            # (QWEN_DESKTOP_DISABLE_UPDATES, main.rs, upstream #12575) keeps
+            # the Flatpak install on the flatpak update channel only.
+            export QWEN_DESKTOP_DISABLE_UPDATES=1
           - exec /app/bin/qwen-code-desktop "$@"
       # CLI entry point on PATH (the runtime's own launcher resolves ROOT
       # from dirname $0, so it must NOT be symlinked into /app/bin — a
