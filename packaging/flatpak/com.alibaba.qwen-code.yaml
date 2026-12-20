@@ -137,6 +137,9 @@ modules:
       # Desktop shell dependencies.
       - npm ci --offline --no-audit --no-fund --prefix packages/desktop
       # Desktop release metadata (package.json / tauri.conf.json / Cargo.toml).
+      # version.js stamps Cargo.toml but not Cargo.lock; tauri build runs
+      # cargo without --locked, so the lock's own 0.0.1 entry is resolved in
+      # memory. If a future change adds --locked, stamp the lock too.
       - node packages/desktop/scripts/version.js 0.30.8
       # Stage the Node.js runtime archive + checksum list where
       # prepare-runtime.js (via QWEN_DESKTOP_NODE_CACHE_DIR) looks for them.
