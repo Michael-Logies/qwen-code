@@ -45,7 +45,7 @@
     <control>pointing</control>
     <display_length compare="ge">760</display_length>
   </recommends>
-  <!-- Keep the <release> entries below in sync with the desktop-v* tags
+  <!-- Keep the <release> entries above in sync with the desktop-v* tags
        pinned in packaging/flatpak/com.alibaba.qwen-code.yaml: Flatpak
        installs bypass the Tauri updater feed (desktop-latest.json), so
        these two release channels must be kept in version sync. -->

@@ -17,9 +17,11 @@ separate-locales: false
 # file counted as changed in the builder cache diff, so a later module's
 # pass re-processes it (observed: the Node-module pass hit the Rust
 # driver library after the Rust-module pass failed on it). The gating was
-# verified against the builder source. The stripped binaries are handled
-# by the modules themselves where safe; the removed trees cost no runtime
-# weight (see the cleanup list below).
+# verified against the builder source. Where stripping is safe it happens
+# explicitly in the modules (the Rust toolchain binaries; the app binary
+# and the runtime node in the qwen-code module) - only the rust-dist
+# libraries stay untouched; the removed trees cost no runtime weight (see
+# the cleanup list below).
 build-options:
   strip: false
   no-debuginfo: true
@@ -161,6 +163,13 @@ modules:
       # (runtime.rs honors QWEN_DESKTOP_RUNTIME_DIR).
       - install -Dm755 qwen-code-wrapper /app/bin/qwen-code
       - install -Dm755 qwen-cli-wrapper /app/bin/qwen
+      # The global strip opt-out leaves the shipped binaries unstripped;
+      # strip the two big ones explicitly (GNU strip handles both cleanly,
+      # ~24 MiB saved; the cargo-built binary and the runtime node are
+      # ordinary ELFs, unlike the rust-dist libraries).
+      - strip --strip-all /app/bin/qwen-code-desktop
+      - strip --strip-all
+        /app/share/com.alibaba.qwen-code/runtime/qwen-code/node/bin/node
       - install -Dm644 com.alibaba.qwen-code.desktop
         /app/share/applications/com.alibaba.qwen-code.desktop
       - install -Dm644 com.alibaba.qwen-code.metainfo.xml
