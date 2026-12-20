@@ -229,15 +229,37 @@ async function installNodeRuntime(destination, desktopTarget) {
     : path.join(os.tmpdir(), 'qwen-desktop-node-cache');
   const cacheDir = path.join(cacheRoot, `v${nodeVersion}`);
   const cachedArchivePath = path.join(cacheDir, archiveName);
-  fs.rmSync(path.join(cacheDir, 'SHASUMS256.txt'), { force: true });
+  const cachedChecksumsPath = path.join(cacheDir, 'SHASUMS256.txt');
+  // Sandboxed builds (flatpak-builder et al.) have no network access, yet the
+  // checksum list is always re-fetched from nodejs.org. With
+  // QWEN_DESKTOP_OFFLINE=1 the cached SHASUMS256.txt is reused instead, and a
+  // missing archive fails with instructions rather than downloading. Released
+  // Node distributions are immutable, so a cached checksum list stays
+  // authoritative. Without the flag the behavior is unchanged: the cached
+  // checksums are dropped and re-fetched, and the archive downloads on miss.
+  const offlineMode = process.env.QWEN_DESKTOP_OFFLINE === '1';
   const temporaryRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), 'qwen-desktop-node-'),
   );
   try {
     const checksumsPath = path.join(temporaryRoot, 'SHASUMS256.txt');
     const archivePath = path.join(temporaryRoot, archiveName);
-    await download(`${downloadRoot}/SHASUMS256.txt`, checksumsPath);
-    const checksums = fs.readFileSync(checksumsPath, 'utf8');
+    let checksums;
+    if (offlineMode) {
+      if (!fs.existsSync(cachedChecksumsPath)) {
+        throw new Error(
+          `QWEN_DESKTOP_OFFLINE=1 and ${cachedChecksumsPath} is missing. ` +
+            'Populate the cache with a networked run (or point ' +
+            'QWEN_DESKTOP_NODE_CACHE_DIR at a prepared cache) before ' +
+            'building offline.',
+        );
+      }
+      checksums = fs.readFileSync(cachedChecksumsPath, 'utf8');
+    } else {
+      fs.rmSync(cachedChecksumsPath, { force: true });
+      await download(`${downloadRoot}/SHASUMS256.txt`, checksumsPath);
+      checksums = fs.readFileSync(checksumsPath, 'utf8');
+    }
     if (
       copyValidCachedArchive(
         cachedArchivePath,
@@ -247,16 +269,27 @@ async function installNodeRuntime(destination, desktopTarget) {
       )
     ) {
       console.log(`Using cached Node.js runtime ${archiveName}`);
+    } else if (offlineMode) {
+      throw new Error(
+        `QWEN_DESKTOP_OFFLINE=1 and ${archiveName} is missing from ` +
+          `${cacheDir}. Populate the cache with a networked run (or point ` +
+          'QWEN_DESKTOP_NODE_CACHE_DIR at a prepared cache) before building ' +
+          'offline.',
+      );
     } else {
       await download(`${downloadRoot}/${archiveName}`, archivePath);
       verifyChecksum(archivePath, archiveName, checksums);
       fs.mkdirSync(cacheDir, { recursive: true });
       const temporaryCachePath = `${cachedArchivePath}.${process.pid}.tmp`;
+      const temporaryChecksumsPath = `${cachedChecksumsPath}.${process.pid}.tmp`;
       try {
         fs.copyFileSync(archivePath, temporaryCachePath);
         fs.renameSync(temporaryCachePath, cachedArchivePath);
+        fs.copyFileSync(checksumsPath, temporaryChecksumsPath);
+        fs.renameSync(temporaryChecksumsPath, cachedChecksumsPath);
       } finally {
         fs.rmSync(temporaryCachePath, { force: true });
+        fs.rmSync(temporaryChecksumsPath, { force: true });
       }
     }
     extractNodeArchive(archivePath, temporaryRoot);
