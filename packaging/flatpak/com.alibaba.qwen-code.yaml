@@ -85,6 +85,12 @@ modules:
         # immutable).
         QWEN_DESKTOP_OFFLINE: '1'
         QWEN_DESKTOP_NODE_CACHE_DIR: /run/build/qwen-code/node-cache
+        # Playwright's browser archives are deliberately absent from the
+        # generated pnpm sources (runtime-only downloads; nothing in this
+        # build fetches or launches a browser). This switch keeps the build
+        # network-free even if a future upstream change starts running
+        # playwright's install step.
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     build-commands:
       # pnpm itself, pinned to the repo's packageManager version (--offline:
       # no registry access for metadata/audit during sandboxed builds).
@@ -189,7 +195,9 @@ modules:
       # Offline dependency sources (flatpak-node-generator /
       # flatpak-cargo-generator against this tag's lockfiles:
       # pnpm-lock.yaml, packages/desktop/package-lock.json,
-      # packages/desktop/src-tauri/Cargo.lock).
+      # packages/desktop/src-tauri/Cargo.lock). Playwright's runtime
+      # browser archives are deliberately stripped from the generated
+      # pnpm sources — nothing here downloads or launches a browser.
       - generated-sources-pnpm.json
       - generated-sources-npm-desktop.json
       - generated-sources-cargo.json
