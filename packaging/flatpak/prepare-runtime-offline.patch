@@ -1,8 +1,8 @@
 diff --git a/packages/desktop/scripts/prepare-runtime.js b/packages/desktop/scripts/prepare-runtime.js
-index 6d4ee54a30..c0174840d9 100755
+index 6d4ee54a30..32e4e6017c 100755
 --- a/packages/desktop/scripts/prepare-runtime.js
 +++ b/packages/desktop/scripts/prepare-runtime.js
-@@ -229,15 +229,44 @@ async function installNodeRuntime(destination, desktopTarget) {
+@@ -229,15 +229,60 @@ async function installNodeRuntime(destination, desktopTarget) {
      : path.join(os.tmpdir(), 'qwen-desktop-node-cache');
    const cacheDir = path.join(cacheRoot, `v${nodeVersion}`);
    const cachedArchivePath = path.join(cacheDir, archiveName);
@@ -47,10 +47,26 @@ index 6d4ee54a30..c0174840d9 100755
 +    // archive that fails checksum validation, and the offline error below
 +    // distinguishes "missing" from "cached but invalid".
 +    const archiveWasCached = fs.existsSync(cachedArchivePath);
++    // A checksum list that does not name this archive would make
++    // copyValidCachedArchive delete a perfectly good archive (its catch
++    // cannot tell a corrupt archive from a mismatched list). Fail before the
++    // call and name the real culprit instead.
++    if (
++      !checksums
++        .split('\n')
++        .some((line) => line.trimEnd().endsWith(` ${archiveName}`))
++    ) {
++      throw new Error(
++        `SHASUMS256.txt does not list ${archiveName}; the checksum list in ` +
++          `${cacheDir} belongs to another archive. Replace the checksum list ` +
++          '(a networked run writes it back) or point ' +
++          'QWEN_DESKTOP_NODE_CACHE_DIR at a valid cache.',
++      );
++    }
      if (
        copyValidCachedArchive(
          cachedArchivePath,
-@@ -247,16 +276,43 @@ async function installNodeRuntime(destination, desktopTarget) {
+@@ -247,16 +292,43 @@ async function installNodeRuntime(destination, desktopTarget) {
        )
      ) {
        console.log(`Using cached Node.js runtime ${archiveName}`);
@@ -94,7 +110,7 @@ index 6d4ee54a30..c0174840d9 100755
        }
      }
      extractNodeArchive(archivePath, temporaryRoot);
-@@ -331,6 +387,24 @@ function stageNodePty(desktopTarget) {
+@@ -331,6 +403,48 @@ function stageNodePty(desktopTarget) {
    const installDir = fs.mkdtempSync(
      path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
    );
@@ -116,10 +132,34 @@ index 6d4ee54a30..c0174840d9 100755
 +        `${process.env.QWEN_DESKTOP_PTY_TARBALLS}`,
 +    );
 +  }
++  if (offlineTarballs) {
++    // Same count, wrong version would still install and only crash later
++    // with a raw ENOENT when the addon scan finds nothing — compare each
++    // tarball against the registry filename the pinned spec implies.
++    const expected = specs.map((spec) => {
++      const at = spec.lastIndexOf('@');
++      const name = spec.slice(0, at);
++      const version = spec.slice(at + 1);
++      const slash = name.indexOf('/');
++      const base = slash === -1 ? name : name.slice(slash + 1);
++      const scope = slash === -1 ? null : name.slice(0, slash);
++      return scope
++        ? `@${scope.slice(1)}__${base}-${version}.tgz`
++        : `${base}-${version}.tgz`;
++    });
++    for (const [i, tarball] of offlineTarballs.entries()) {
++      if (path.basename(tarball) !== expected[i]) {
++        throw new Error(
++          `QWEN_DESKTOP_PTY_TARBALLS[${i}] is ${path.basename(tarball)}, ` +
++            `but the pinned spec ${specs[i]} expects ${expected[i]}`,
++        );
++      }
++    }
++  }
    try {
      // cwd is the empty prefix directory so npm resolves no package.json of its
      // own, and --force is what lets npm fetch a prebuild whose os/cpu do not
-@@ -348,7 +422,11 @@ function stageNodePty(desktopTarget) {
+@@ -348,7 +462,11 @@ function stageNodePty(desktopTarget) {
          '--force',
          '--no-audit',
          '--no-fund',
