@@ -248,6 +248,11 @@ modules:
       # packages/desktop/src-tauri/Cargo.lock). Playwright's runtime
       # browser archives are deliberately stripped from the generated
       # pnpm sources — nothing here downloads or launches a browser.
+      # Reproducing generated-sources-pnpm.json verbatim needs two
+      # non-default generator switches:
+      #   flatpak-node-generator_pnpm --no-playwright-browsers
+      #   --pnpm-store-version v11 pnpm-lock.yaml
+      # (pnpm 11 store layout; no browser archives).
       - generated-sources-pnpm.json
       - generated-sources-npm-desktop.json
       - generated-sources-cargo.json
