@@ -1955,9 +1955,23 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.QWEN_TEST_NPM_LOG, JSON.stringify(args) + '\\n');
 const modules = path.join(args[args.indexOf('--prefix') + 1], 'node_modules');
-for (const spec of args.filter((arg) => arg.startsWith('@lydell/'))) {
-  const at = spec.lastIndexOf('@');
-  const name = spec.slice(0, at);
+for (const spec of args.filter((arg) => arg.includes('@lydell'))) {
+  // Accept registry specs (@lydell/name@version) and the staged tarball
+  // file paths the offline gate passes (@lydell__name-version.tgz).
+  let name;
+  let version;
+  if (spec.endsWith('.tgz')) {
+    const match = path
+      .basename(spec)
+      .match(/^@lydell__(.+)-(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)\\.tgz$/);
+    if (!match) continue;
+    name = '@lydell/' + match[1];
+    version = match[2];
+  } else {
+    const at = spec.lastIndexOf('@');
+    name = spec.slice(0, at);
+    version = spec.slice(at + 1);
+  }
   const dir = path.join(modules, name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name }));
@@ -2186,6 +2200,135 @@ globalThis.fetch = async (url) => {
   // the archive (the offline path reuses it; released distributions are
   // immutable), so the poisoned list above ends up replaced by the fresh one.
   assert.equal(fs.existsSync(path.join(cacheDir, 'SHASUMS256.txt')), true);
+
+  // --- Sandboxed-build contract: QWEN_DESKTOP_OFFLINE=1 (as the Flatpak
+  // manifest sets it). Every scenario arms the fetch mock, so any accidental
+  // network access shows up as fetch-log entries and fails the assertions.
+  const offlineBase = { ...env, QWEN_DESKTOP_OFFLINE: '1' };
+  const ptyTarballDir = path.join(directory, 'pty-tarballs');
+  fs.mkdirSync(ptyTarballDir, { recursive: true });
+  const stagedTarballs = Object.entries(nodePtyPins).map(([name, version]) => {
+    const fileName = `@lydell__${name.slice('@lydell/'.length)}-${version}.tgz`;
+    const tarball = path.join(ptyTarballDir, fileName);
+    fs.writeFileSync(tarball, `tarball for ${name}@${version}`);
+    return tarball;
+  });
+  const offlineArgs = () => ({
+    encoding: 'utf8',
+    env: {
+      ...offlineBase,
+      QWEN_DESKTOP_PTY_TARBALLS: stagedTarballs.join(path.delimiter),
+    },
+  });
+  const restoreCache = () => {
+    fs.copyFileSync(archivePath, cachedArchivePath);
+    fs.copyFileSync(checksumsPath, path.join(cacheDir, 'SHASUMS256.txt'));
+  };
+
+  // Fully populated stores: the whole runtime staging resolves offline, the
+  // npm call runs with --offline, and the fetch log stays empty.
+  fs.rmSync(fetchLog, { force: true });
+  const offlineHit = spawnSync(process.execPath, [testScript], offlineArgs());
+  assert.equal(offlineHit.status, 0, offlineHit.stderr);
+  assert.match(offlineHit.stdout, /Using cached Node\.js runtime/);
+  assert.equal(
+    fs.existsSync(fetchLog),
+    false,
+    'the offline gate must not fetch anything',
+  );
+  const offlineNpmCalls = fs
+    .readFileSync(npmLog, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.ok(
+    offlineNpmCalls.some(
+      (npmArgs) =>
+        npmArgs.includes('--offline') &&
+        npmArgs.filter((arg) => arg.endsWith('.tgz')).length === 2,
+    ),
+    'the offline PTY install must use --offline with the staged tarballs',
+  );
+
+  // Missing checksum list: clear instruction, no network attempt.
+  fs.rmSync(path.join(cacheDir, 'SHASUMS256.txt'), { force: true });
+  const offlineNoList = spawnSync(
+    process.execPath,
+    [testScript],
+    offlineArgs(),
+  );
+  assert.equal(offlineNoList.status, 1, offlineNoList.stderr);
+  assert.match(offlineNoList.stderr, /SHASUMS256\.txt is missing/);
+  assert.match(offlineNoList.stderr, /QWEN_DESKTOP_NODE_CACHE_DIR/);
+
+  // Missing archive: names the cache and how to fill it.
+  fs.copyFileSync(checksumsPath, path.join(cacheDir, 'SHASUMS256.txt'));
+  fs.rmSync(cachedArchivePath, { force: true });
+  const offlineNoArchive = spawnSync(
+    process.execPath,
+    [testScript],
+    offlineArgs(),
+  );
+  assert.equal(offlineNoArchive.status, 1, offlineNoArchive.stderr);
+  assert.match(offlineNoArchive.stderr, /is missing from/);
+
+  // Corrupt archive: reported as removed, not as missing.
+  fs.writeFileSync(cachedArchivePath, 'corrupt bytes');
+  const offlineCorrupt = spawnSync(
+    process.execPath,
+    [testScript],
+    offlineArgs(),
+  );
+  assert.equal(offlineCorrupt.status, 1, offlineCorrupt.stderr);
+  assert.match(offlineCorrupt.stderr, /failed checksum validation/);
+  assert.equal(fs.existsSync(cachedArchivePath), false);
+
+  // Foreign checksum list: the good archive must survive the failure.
+  fs.copyFileSync(archivePath, cachedArchivePath);
+  fs.writeFileSync(
+    path.join(cacheDir, 'SHASUMS256.txt'),
+    `deadbeef  node-v99.0.0.tar.gz\n`,
+  );
+  const offlineForeign = spawnSync(
+    process.execPath,
+    [testScript],
+    offlineArgs(),
+  );
+  assert.equal(offlineForeign.status, 1, offlineForeign.stderr);
+  assert.match(offlineForeign.stderr, /does not list/);
+  assert.equal(
+    fs.existsSync(cachedArchivePath),
+    true,
+    'a foreign checksum list must not delete a good archive',
+  );
+
+  // PTY tarball validation: count and name/version against the pins.
+  restoreCache();
+  const offlineWrongCount = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env: {
+      ...offlineBase,
+      QWEN_DESKTOP_PTY_TARBALLS: stagedTarballs[0],
+    },
+  });
+  assert.equal(offlineWrongCount.status, 1, offlineWrongCount.stderr);
+  assert.match(offlineWrongCount.stderr, /requires 2 PTY tarballs/);
+  const renamed = path.join(ptyTarballDir, '@lydell__node-pty-9.9.9.tgz');
+  fs.renameSync(stagedTarballs[0], renamed);
+  const offlineWrongVersion = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env: {
+      ...offlineBase,
+      QWEN_DESKTOP_PTY_TARBALLS: `${renamed}${path.delimiter}${stagedTarballs[1]}`,
+    },
+  });
+  assert.equal(offlineWrongVersion.status, 1, offlineWrongVersion.stderr);
+  assert.match(
+    offlineWrongVersion.stderr,
+    /expects @lydell__node-pty-0\.0\.0-test\.tgz/,
+  );
+  fs.renameSync(renamed, stagedTarballs[0]);
+  restoreCache();
 
   // A target the repo pins nothing for must still produce a runtime: the
   // degrade arm fires on a dropped pin, not on an unknown target, and failing
