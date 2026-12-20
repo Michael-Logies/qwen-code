@@ -4,6 +4,25 @@ runtime-version: '49'
 sdk: org.gnome.Sdk
 command: qwen-code
 separate-locales: false
+# QwenLM/qwen-code#13924, finding 1: flatpak-builder's eu-strip
+# post-processing corrupts the rust-dist libLLVM.so — it silently produces
+# a PT_LOAD-less ELF (11 program headers, all NULL; rustc then dies with
+# "no loadable segments"), while it refuses librustc_driver.so as
+# "illformed". Measured across this manifest's builds (flatpak-builder
+# 1.4.12): the corrupting pass ran in every build until this opt-out
+# landed, and the tauri-cli panic (SIGABRT) surfaced in two of them. Two
+# facts make a top-level opt-out necessary: (a) per builder-module.c the
+# debuginfo pass is the ELSE-IF branch after strip, so a module-level
+# strip:false alone does not stop it; (b) a FAILED eu-strip leaves the
+# file counted as changed in the builder cache diff, so a later module's
+# pass re-processes it (observed: the Node-module pass hit the Rust
+# driver library after the Rust-module pass failed on it). The gating was
+# verified against the builder source. The stripped binaries are handled
+# by the modules themselves where safe; the removed trees cost no runtime
+# weight (see the cleanup list below).
+build-options:
+  strip: false
+  no-debuginfo: true
 finish-args:
   # Graphics / windowing.
   - --share=ipc
@@ -27,17 +46,24 @@ cleanup:
   - /share/gir-1.0
   - /share/doc
   - /share/man
+  # Build-only toolchains: both modules install into the app prefix solely
+  # to compile the app; the bundled runtime under /app/share carries its own
+  # Node.js, and nothing in the shipped binaries references these trees, so
+  # they are dead weight in the final package (~750 MiB).
+  - /rust
+  - /node
 modules:
   # ---- Rust toolchain ----
   # The GNOME 49 Sdk ships no Rust Sdk extension branch, so the toolchain is
   # vendored as a plain dist tarball.
   #
-  # QwenLM/qwen-code#13924, finding 1: flatpak-builder's eu-strip
-  # post-processing corrupts the rust-dist libLLVM.so (it drops the library's
-  # PT_LOAD segments, and rustc later dies with "no loadable segments",
-  # surfacing as a tauri-cli panic when parsing `rustc -vV`). The workaround
-  # is to pre-strip the toolchain with GNU strip: files without a symbol
-  # table are skipped by eu-strip.
+  # The global strip/no-debuginfo opt-out above exists for this module:
+  # rust-dist ≥1.100.1 ships libLLVM.so*/librustc_driver*.so with a section
+  # layout that neither eu-strip (silently corrupts libLLVM) nor GNU strip
+  # (refuses both --strip-all and --strip-debug with "section `.rodata'
+  # can't be allocated in segment 4") can process. The module strips only
+  # what is safe — the toolchain binaries (verified: a stripped rustc works
+  # with its libraries untouched).
   - name: rust
     buildsystem: simple
     sources:
@@ -45,9 +71,8 @@ modules:
         url: https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
         sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
     build-commands:
-      - |
-        find . -type f \( -name '*.so' -o -name '*.so.*' -o -path '*/bin/*' \) \
-          -perm -u+x -print0 | xargs -0 -r strip --strip-all || true
+      - find . -type f -path '*/bin/*' -perm -u+x -print0
+        | xargs -0 -r strip --strip-all || true
       - ./install.sh --prefix=/app/rust --disable-ldconfig
         --components=cargo,rustc,rust-std-x86_64-unknown-linux-gnu
 
@@ -145,6 +170,7 @@ modules:
       # Deterministic launcher: points the shell at its runtime resource
       # (runtime.rs honors QWEN_DESKTOP_RUNTIME_DIR).
       - install -Dm755 qwen-code-wrapper /app/bin/qwen-code
+      - install -Dm755 qwen-cli-wrapper /app/bin/qwen
       - install -Dm644 com.alibaba.qwen-code.desktop
         /app/share/applications/com.alibaba.qwen-code.desktop
       - install -Dm644 com.alibaba.qwen-code.metainfo.xml
@@ -197,6 +223,13 @@ modules:
         commands:
           - export QWEN_DESKTOP_RUNTIME_DIR=/app/share/com.alibaba.qwen-code/runtime/qwen-code
           - exec /app/bin/qwen-code-desktop "$@"
+      # CLI entry point on PATH (the runtime's own launcher resolves ROOT
+      # from dirname $0, so it must NOT be symlinked into /app/bin — a
+      # two-line wrapper keeps the runtime path intact).
+      - type: script
+        dest-filename: qwen-cli-wrapper
+        commands:
+          - exec /app/share/com.alibaba.qwen-code/runtime/qwen-code/bin/qwen "$@"
       # Desktop file + AppStream metadata.
       - type: file
         path: com.alibaba.qwen-code.desktop
