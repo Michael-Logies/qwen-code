@@ -272,17 +272,18 @@ async function installNodeRuntime(destination, desktopTarget) {
     // A checksum list that does not name this archive would make
     // copyValidCachedArchive delete a perfectly good archive (its catch
     // cannot tell a corrupt archive from a mismatched list). Fail before the
-    // call and name the real culprit instead.
-    if (
-      !checksums
-        .split('\n')
-        .some((line) => line.trimEnd().endsWith(` ${archiveName}`))
-    ) {
+    // call and name the real culprit instead. Same matching rule as
+    // verifyChecksum: whitespace-separated second token.
+    const listed = checksums
+      .split(/\r?\n/)
+      .map((line) => line.trim().split(/\s+/))
+      .some(([, fileName]) => fileName === archiveName);
+    if (!listed) {
       const hint = offlineMode
         ? `Replace the checksum list in ${cacheDir} (a networked run writes ` +
           'it back) or point QWEN_DESKTOP_NODE_CACHE_DIR at a valid cache.'
-        : 'The freshly fetched list and the archive source disagree; ' +
-          'nothing was overwritten. Verify the archiveName/downloadRoot ' +
+        : 'The freshly fetched list and the archive source disagree; the ' +
+          'cached archive was kept. Verify the archiveName/downloadRoot ' +
           'pair for this Node version.';
       throw new Error(
         `SHASUMS256.txt does not list ${archiveName}; ` +
@@ -433,7 +434,9 @@ function stageNodePty(desktopTarget) {
   if (offlineTarballs) {
     // Same count, wrong version would still install and only crash later
     // with a raw ENOENT when the addon scan finds nothing — compare each
-    // tarball against the registry filename the pinned spec implies.
+    // tarball against the flatpak-node-generator dest-filename the pinned
+    // spec implies (registry tarballs carry no scope in their basename;
+    // the generator encodes it as @scope__name-version.tgz).
     const expected = specs.map((spec) => {
       const at = spec.lastIndexOf('@');
       const name = spec.slice(0, at);
