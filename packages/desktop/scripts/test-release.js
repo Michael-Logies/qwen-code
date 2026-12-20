@@ -2182,7 +2182,10 @@ globalThis.fetch = async (url) => {
     fetches.filter((url) => url.endsWith('SHASUMS256.txt')).length,
     3,
   );
-  assert.equal(fs.existsSync(path.join(cacheDir, 'SHASUMS256.txt')), false);
+  // The prepared-cache contract persists the fetched checksum list next to
+  // the archive (the offline path reuses it; released distributions are
+  // immutable), so the poisoned list above ends up replaced by the fresh one.
+  assert.equal(fs.existsSync(path.join(cacheDir, 'SHASUMS256.txt')), true);
 
   // A target the repo pins nothing for must still produce a runtime: the
   // degrade arm fires on a dropped pin, not on an unknown target, and failing
