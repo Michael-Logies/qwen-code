@@ -23,7 +23,7 @@
       AI model providers requires your own configured account or API key.
     </p>
   </description>
-  <developer>
+  <developer id="com.alibaba">
     <name translate="no">Qwen Team</name>
   </developer>
   <launchable type="desktop-id">com.alibaba.qwen-code.desktop</launchable>
