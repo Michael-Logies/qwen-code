@@ -9,8 +9,9 @@ separate-locales: false
 # a PT_LOAD-less ELF (11 program headers, all NULL; rustc then dies with
 # "no loadable segments"), while it refuses librustc_driver.so as
 # "illformed". Measured across this manifest's builds (flatpak-builder
-# 1.4.12): the corrupting pass ran in every build until this opt-out
-# landed, and the tauri-cli panic (SIGABRT) surfaced in two of them. Two
+# 1.4.12): the corrupting pass ran in the early builds until this opt-out
+# landed, and the tauri-cli panic (SIGABRT) surfaced in two of them (the
+# other early failures were unrelated to it). Two
 # facts make a top-level opt-out necessary: (a) per builder-module.c the
 # debuginfo pass is the ELSE-IF branch after strip, so a module-level
 # strip:false alone does not stop it; (b) a FAILED eu-strip leaves the
