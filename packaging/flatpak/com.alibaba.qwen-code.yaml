@@ -91,6 +91,11 @@ modules:
         # network-free even if a future upstream change starts running
         # playwright's install step.
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        # stageNodePty installs the pinned Web-Terminal PTY prebuild from the
+        # registry; under the offline gate the script installs these local
+        # tarballs instead (the exact versions the lockfile pins — they are
+        # staged by the generated pnpm sources below).
+        QWEN_DESKTOP_PTY_TARBALLS: '/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-1.2.0-beta.10.tgz:/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-linux-x64-1.2.0-beta.10.tgz'
     build-commands:
       # pnpm itself, pinned to the repo's packageManager version (--offline:
       # no registry access for metadata/audit during sandboxed builds).
@@ -122,7 +127,12 @@ modules:
         node-cache-files/node-v22.24.0-linux-x64.tar.xz
         node-cache-files/SHASUMS256.txt
       # Build the bundled runtime (CLI bundle + node runtime) offline.
-      - node packages/desktop/scripts/prepare-runtime.js
+      # prepare-runtime.js shells back into npm via npm_execpath (it re-runs
+      # the repo's build/bundle scripts); npm sets that variable itself when
+      # a script runs through `npm run`, and since we invoke the script with
+      # node directly we point it at the npm CLI bundled in our Node module.
+      - npm_execpath=/app/node/lib/node_modules/npm/bin/npm-cli.js
+        node packages/desktop/scripts/prepare-runtime.js
       # Compile the desktop shell binary.
       - cd packages/desktop && ./node_modules/.bin/tauri build --ci --no-bundle --no-sign
       - install -Dm755 packages/desktop/src-tauri/target/release/qwen-code-desktop

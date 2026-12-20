@@ -364,6 +364,24 @@ function stageNodePty(desktopTarget) {
   const installDir = fs.mkdtempSync(
     path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
   );
+  // Sandboxed builds cannot reach the registry. Under the offline gate the
+  // two pinned tarballs are staged in the build directory (the Flatpak
+  // manifest points QWEN_DESKTOP_PTY_TARBALLS at the exact versions the
+  // lockfile pins) and installed as local files — same flags, no network
+  // access. path.delimiter keeps the variable portable across platforms.
+  const offlineTarballs =
+    process.env.QWEN_DESKTOP_OFFLINE === '1'
+      ? (process.env.QWEN_DESKTOP_PTY_TARBALLS ?? '')
+          .split(path.delimiter)
+          .filter(Boolean)
+      : null;
+  if (offlineTarballs && offlineTarballs.length !== specs.length) {
+    throw new Error(
+      `QWEN_DESKTOP_OFFLINE=1 requires ${specs.length} PTY tarballs in ` +
+        `QWEN_DESKTOP_PTY_TARBALLS, got ${offlineTarballs.length}: ` +
+        `${process.env.QWEN_DESKTOP_PTY_TARBALLS}`,
+    );
+  }
   try {
     // cwd is the empty prefix directory so npm resolves no package.json of its
     // own, and --force is what lets npm fetch a prebuild whose os/cpu do not
@@ -381,7 +399,7 @@ function stageNodePty(desktopTarget) {
         '--force',
         '--no-audit',
         '--no-fund',
-        ...specs,
+        ...(offlineTarballs ?? specs),
       ],
       { cwd: installDir, stdio: 'inherit' },
     );

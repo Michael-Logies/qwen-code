@@ -1,29 +1,5 @@
-From ebce3b719df96ffaef565996403aac28757359d4 Mon Sep 17 00:00:00 2001
-From: Michael-Logies <34425301+Michael-Logies@users.noreply.github.com>
-Date: Sun, 20 Dec 2026 11:41:37 +0100
-Subject: [PATCH] fix(desktop): allow sandboxed offline builds of the bundled
- Node runtime
-
-prepare-runtime.js always re-fetched SHASUMS256.txt from nodejs.org and
-deleted the cached copy first, so staging the bundled Node runtime failed
-in network-isolated build environments (flatpak-builder sandboxes and
-similar) even when the Node archive itself was already cached.
-
-With QWEN_DESKTOP_OFFLINE=1 the script now reuses the cached SHASUMS256.txt
-(released Node distributions are immutable, so the cached list stays
-authoritative) and fails with instructions when the archive is not cached.
-Without the flag the behavior is unchanged: cached checksums are still
-dropped and re-fetched, and archives still download on cache miss. As a
-side effect a networked run now persists the fetched checksum list into
-the cache, so one online pass prepares a machine for offline builds.
-
-Refs #13924 (offline-build finding from the Flatpak feasibility run).
----
- packages/desktop/scripts/prepare-runtime.js | 39 +++++++++++++++++++--
- 1 file changed, 36 insertions(+), 3 deletions(-)
-
 diff --git a/packages/desktop/scripts/prepare-runtime.js b/packages/desktop/scripts/prepare-runtime.js
-index 6d4ee54a..c7acafb7 100755
+index 6d4ee54a30..c06e80900e 100755
 --- a/packages/desktop/scripts/prepare-runtime.js
 +++ b/packages/desktop/scripts/prepare-runtime.js
 @@ -229,15 +229,37 @@ async function installNodeRuntime(destination, desktopTarget) {
@@ -95,6 +71,37 @@ index 6d4ee54a..c7acafb7 100755
        }
      }
      extractNodeArchive(archivePath, temporaryRoot);
--- 
-2.43.0
-
+@@ -331,6 +364,24 @@ function stageNodePty(desktopTarget) {
+   const installDir = fs.mkdtempSync(
+     path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
+   );
++  // Sandboxed builds cannot reach the registry. Under the offline gate the
++  // two pinned tarballs are staged in the build directory (the Flatpak
++  // manifest points QWEN_DESKTOP_PTY_TARBALLS at the exact versions the
++  // lockfile pins) and installed as local files — same flags, no network
++  // access. path.delimiter keeps the variable portable across platforms.
++  const offlineTarballs =
++    process.env.QWEN_DESKTOP_OFFLINE === '1'
++      ? (process.env.QWEN_DESKTOP_PTY_TARBALLS ?? '')
++          .split(path.delimiter)
++          .filter(Boolean)
++      : null;
++  if (offlineTarballs && offlineTarballs.length !== specs.length) {
++    throw new Error(
++      `QWEN_DESKTOP_OFFLINE=1 requires ${specs.length} PTY tarballs in ` +
++        `QWEN_DESKTOP_PTY_TARBALLS, got ${offlineTarballs.length}: ` +
++        `${process.env.QWEN_DESKTOP_PTY_TARBALLS}`,
++    );
++  }
+   try {
+     // cwd is the empty prefix directory so npm resolves no package.json of its
+     // own, and --force is what lets npm fetch a prebuild whose os/cpu do not
+@@ -348,7 +399,7 @@ function stageNodePty(desktopTarget) {
+         '--force',
+         '--no-audit',
+         '--no-fund',
+-        ...specs,
++        ...(offlineTarballs ?? specs),
+       ],
+       { cwd: installDir, stdio: 'inherit' },
+     );
