@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.alibaba.qwen-code</id>
+  <name>Qwen Code Desktop</name>
+  <summary>Native desktop shell for the Qwen Code CLI coding agent</summary>
+  <description>
+    <p>
+      Qwen Code Desktop wraps the open-source Qwen Code CLI in a native
+      desktop application. The shell starts the bundled CLI daemon on a local
+      loopback port with a per-launch bearer token and opens the daemon-served
+      Web Shell inside a native window.
+    </p>
+    <p>Highlights:</p>
+    <ul>
+      <li>Qwen Code agent workflows directly on your projects</li>
+      <li>Bundled Node.js runtime and CLI — no system-wide Node.js required</li>
+      <li>Multi-workspace management with persisted window state and zoom</li>
+      <li>Optional Local Control: share the live daemon with a phone on the
+          same network via QR code</li>
+    </ul>
+    <p>
+      Qwen Code is an open-source command-line coding agent. Using it with
+      AI model providers requires your own configured account or API key.
+    </p>
+  </description>
+  <developer>
+    <name translate="no">Qwen Team</name>
+  </developer>
+  <launchable type="desktop-id">com.alibaba.qwen-code.desktop</launchable>
+  <project_license>Apache-2.0</project_license>
+  <metadata_license>CC0-1.0</metadata_license>
+  <url type="homepage">https://github.com/QwenLM/qwen-code</url>
+  <url type="bugtracker">https://github.com/QwenLM/qwen-code/issues</url>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <releases>
+    <release version="0.30.8" date="2026-12-19">
+      <url type="details">https://github.com/QwenLM/qwen-code/releases/tag/desktop-v0.30.8</url>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <display_length compare="ge">760</display_length>
+  </recommends>
+  <provides>
+    <binary>qwen-code</binary>
+  </provides>
+</component>

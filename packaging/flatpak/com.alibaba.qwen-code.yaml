@@ -1,0 +1,195 @@
+app-id: com.alibaba.qwen-code
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+command: qwen-code
+separate-locales: false
+finish-args:
+  # Graphics / windowing.
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The app drives the bundled Qwen Code CLI, which talks to model providers
+  # and similar network services on its own; the web shell also opens
+  # network-backed pages.
+  - --share=network
+  # CLI configuration, sessions and projects live under the user's home.
+  - --filesystem=home
+  # Desktop notifications and the login keyring (secret service), used by the
+  # desktop shell and the bundled CLI.
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gir-1.0
+  - /share/doc
+  - /share/man
+modules:
+  # ---- Rust toolchain ----
+  # The GNOME 49 Sdk ships no Rust Sdk extension branch, so the toolchain is
+  # vendored as a plain dist tarball.
+  #
+  # QwenLM/qwen-code#13924, finding 1: flatpak-builder's eu-strip
+  # post-processing corrupts the rust-dist libLLVM.so (it drops the library's
+  # PT_LOAD segments, and rustc later dies with "no loadable segments",
+  # surfacing as a tauri-cli panic when parsing `rustc -vV`). The workaround
+  # is to pre-strip the toolchain with GNU strip: files without a symbol
+  # table are skipped by eu-strip.
+  - name: rust
+    buildsystem: simple
+    sources:
+      - type: archive
+        url: https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+    build-commands:
+      - |
+        find . -type f \( -name '*.so' -o -name '*.so.*' -o -path '*/bin/*' \) \
+          -perm -u+x -print0 | xargs -0 -r strip --strip-all || true
+      - ./install.sh --prefix=/app/rust --disable-ldconfig
+        --components=cargo,rustc,rust-std-x86_64-unknown-linux-gnu
+
+  # ---- Node.js ----
+  # Same situation as Rust: no node Sdk extension branch for GNOME 49, so the
+  # official dist tarball is installed to /app/node.
+  - name: node
+    buildsystem: simple
+    sources:
+      - type: archive
+        url: https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz
+        sha256: d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+        dest: node
+    build-commands:
+      - cp -a node /app/node
+
+  # ---- Application ----
+  - name: qwen-code
+    buildsystem: simple
+    build-options:
+      append-path: /app/node/bin:/app/rust/bin
+      env:
+        XDG_CACHE_HOME: /run/build/qwen-code/flatpak-node/cache
+        npm_config_cache: /run/build/qwen-code/flatpak-node/npm-cache
+        pnpm_config_store_dir: /run/build/qwen-code/flatpak-node/pnpm-store
+        # The repo's build scripts invoke `corepack pnpm`; corepack resolves
+        # the packageManager pin from its own cache, which is populated from
+        # the pnpm tarball below (see the build command) — network-free.
+        COREPACK_HOME: /run/build/qwen-code/corepack-home
+        CARGO_HOME: /run/build/qwen-code/cargo
+        CARGO_NET_OFFLINE: 'true'
+        # QwenLM/qwen-code#13924, finding 2: prepare-runtime.js must not
+        # touch nodejs.org during sandboxed builds; it then reuses the
+        # cached SHASUMS256.txt below (released Node distributions are
+        # immutable).
+        QWEN_DESKTOP_OFFLINE: '1'
+        QWEN_DESKTOP_NODE_CACHE_DIR: /run/build/qwen-code/node-cache
+    build-commands:
+      # pnpm itself, pinned to the repo's packageManager version (--offline:
+      # no registry access for metadata/audit during sandboxed builds).
+      - npm install --global --offline --no-audit --no-fund ./pnpm-11.24.0.tgz
+      # Populate the corepack cache from the same tarball: the repo's build
+      # scripts invoke `corepack pnpm`, which would otherwise fetch its own
+      # copy of the pinned version from the registry.
+      - |
+        mkdir -p "$COREPACK_HOME/v1/pnpm/11.24.0"
+        tar -xzf pnpm-11.24.0.tgz -C "$COREPACK_HOME/v1/pnpm/11.24.0" --strip-components=1
+        printf '%s' '{"locator":{"name":"pnpm","reference":"11.24.0"},"bin":{"pnpm":"./bin/pnpm.mjs","pnpx":"./bin/pnpx.mjs"},"hash":"sha512.bd27e345e976dcb0be0b7a1228217b049a817e21b1f355c90dbe7dc46671895a8bc1e6d06c24554505ea93ea0b45f489a27ec1bfbc8de6a9659fca0f16fa0000"}' > "$COREPACK_HOME/v1/pnpm/11.24.0/.corepack"
+        printf '{\n  "pnpm": "11.24.0"\n}\n' > "$COREPACK_HOME/lastKnownGood.json"
+        corepack pnpm --version
+      # The pnpm store is materialized by the generated sources themselves:
+      # generated-sources-pnpm.json ships populate_pnpm_store.py and
+      # pnpm-manifest.json as inline sources, and its generated shell source
+      # builds the v11 store under flatpak-node/pnpm-store from
+      # flatpak-node/pnpm-tarballs and appends storeDir to
+      # pnpm-workspace.yaml right after checkout. No manual step needed.
+      # Workspace dependencies for the CLI build.
+      - pnpm install --offline --frozen-lockfile --trust-lockfile
+      # Desktop shell dependencies.
+      - npm ci --offline --no-audit --no-fund --prefix packages/desktop
+      # Desktop release metadata (package.json / tauri.conf.json / Cargo.toml).
+      - node packages/desktop/scripts/version.js 0.30.8
+      # Stage the Node.js runtime archive + checksum list where
+      # prepare-runtime.js (via QWEN_DESKTOP_NODE_CACHE_DIR) looks for them.
+      - install -Dm644 -t node-cache/v22.24.0
+        node-cache-files/node-v22.24.0-linux-x64.tar.xz
+        node-cache-files/SHASUMS256.txt
+      # Build the bundled runtime (CLI bundle + node runtime) offline.
+      - node packages/desktop/scripts/prepare-runtime.js
+      # Compile the desktop shell binary.
+      - cd packages/desktop && ./node_modules/.bin/tauri build --ci --no-bundle --no-sign
+      - install -Dm755 packages/desktop/src-tauri/target/release/qwen-code-desktop
+        /app/bin/qwen-code-desktop
+      # The prepared runtime is the app's tauri resource (tauri.conf.json
+      # bundles "../runtime/qwen-code" as "runtime/qwen-code").
+      - mkdir -p /app/share/com.alibaba.qwen-code/runtime
+        && cp -r packages/desktop/runtime/qwen-code
+        /app/share/com.alibaba.qwen-code/runtime/
+      # Deterministic launcher: points the shell at its runtime resource
+      # (runtime.rs honors QWEN_DESKTOP_RUNTIME_DIR).
+      - install -Dm755 qwen-code-wrapper /app/bin/qwen-code
+      - install -Dm644 com.alibaba.qwen-code.desktop
+        /app/share/applications/com.alibaba.qwen-code.desktop
+      - install -Dm644 com.alibaba.qwen-code.metainfo.xml
+        /app/share/metainfo/com.alibaba.qwen-code.metainfo.xml
+      - install -Dm644 packages/desktop/src-tauri/icons/32x32.png
+        /app/share/icons/hicolor/32x32/apps/com.alibaba.qwen-code.png
+      - install -Dm644 packages/desktop/src-tauri/icons/64x64.png
+        /app/share/icons/hicolor/64x64/apps/com.alibaba.qwen-code.png
+      - install -Dm644 packages/desktop/src-tauri/icons/128x128.png
+        /app/share/icons/hicolor/128x128/apps/com.alibaba.qwen-code.png
+      - install -Dm644 packages/desktop/src-tauri/icons/128x128@2x.png
+        /app/share/icons/hicolor/256x256/apps/com.alibaba.qwen-code.png
+      - install -Dm644 packages/desktop/src-tauri/icons/icon.png
+        /app/share/icons/hicolor/512x512/apps/com.alibaba.qwen-code.png
+    sources:
+      # Update channel: flatpak's checker watches the desktop release tags.
+      # NOTE: these version numbers must be kept in sync with the Tauri
+      # updater feed (desktop-latest.json) — Flatpak installs bypass the
+      # Tauri updater, so this x-checker-data is the Flatpak update channel.
+      - type: git
+        url: https://github.com/QwenLM/qwen-code.git
+        tag: desktop-v0.30.8
+        commit: da24bb77176dd79904ab256829dacef7684ef1a2
+        x-checker-data:
+          type: git
+          tag-pattern: ^desktop-v(\d+\.\d+\.\d+)$
+          version-template: ${1}
+      # Offline-build gate for prepare-runtime.js (finding 2 of #13924):
+      # needed until the upstream fix is part of a release tag; the patch
+      # adds the QWEN_DESKTOP_OFFLINE switch consumed by the env above.
+      - type: patch
+        path: prepare-runtime-offline.patch
+      # pnpm, matching the repo's packageManager pin.
+      - type: file
+        url: https://registry.npmjs.org/pnpm/-/pnpm-11.24.0.tgz
+        sha256: d1eab2433172661cc36a18ec85fce93f771db1962717329cc01ec9c2824ca24f
+      # Node.js runtime archive + checksum list, staged into
+      # prepare-runtime.js's cache (see QWEN_DESKTOP_NODE_CACHE_DIR).
+      - type: file
+        url: https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz
+        sha256: d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+        dest: node-cache-files
+      - type: file
+        url: https://nodejs.org/dist/v22.24.0/SHASUMS256.txt
+        sha256: cca1065fd6c115a5e36949bce2f9a9f4902580a953e23e5f35a9af274452ebae
+        dest: node-cache-files
+      # Deterministic launcher for the desktop shell.
+      - type: script
+        dest-filename: qwen-code-wrapper
+        commands:
+          - export QWEN_DESKTOP_RUNTIME_DIR=/app/share/com.alibaba.qwen-code/runtime/qwen-code
+          - exec /app/bin/qwen-code-desktop "$@"
+      # Desktop file + AppStream metadata.
+      - type: file
+        path: com.alibaba.qwen-code.desktop
+      - type: file
+        path: com.alibaba.qwen-code.metainfo.xml
+      # Offline dependency sources (flatpak-node-generator /
+      # flatpak-cargo-generator against this tag's lockfiles:
+      # pnpm-lock.yaml, packages/desktop/package-lock.json,
+      # packages/desktop/src-tauri/Cargo.lock).
+      - generated-sources-pnpm.json
+      - generated-sources-npm-desktop.json
+      - generated-sources-cargo.json

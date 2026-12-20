@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Qwen Code Desktop
+GenericName=AI Coding Agent
+Comment=Desktop shell for the Qwen Code CLI coding agent
+Exec=qwen-code
+Icon=com.alibaba.qwen-code
+Terminal=false
+Categories=Development;IDE;
+Keywords=ai;agent;coding;cli;terminal;qwen;
+StartupNotify=true
