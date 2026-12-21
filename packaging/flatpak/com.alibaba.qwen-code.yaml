@@ -15,20 +15,21 @@ separate-locales: false
 # a PT_LOAD-less ELF (11 program headers, all NULL; rustc then dies with
 # "no loadable segments"), while it refuses librustc_driver.so as
 # "illformed". Measured across this manifest's builds (flatpak-builder
-# 1.4.12): the corrupting pass ran in the early builds until this opt-out
-# landed, and the tauri-cli panic (SIGABRT) surfaced in two of them (the
-# other early failures were unrelated to it). Two
-# facts make a top-level opt-out necessary: (a) per builder-module.c the
-# debuginfo pass is the ELSE-IF branch after strip, so a module-level
-# strip:false alone does not stop it; (b) a FAILED eu-strip leaves the
-# file counted as changed in the builder cache diff, so a later module's
-# pass re-processes it (observed: the Node-module pass hit the Rust
-# driver library after the Rust-module pass failed on it). The gating was
-# verified against the builder source. Where stripping is safe it happens
-# explicitly in the modules (the Rust toolchain binaries; the app binary
-# and the runtime node in the qwen-code module) - only the rust-dist
-# libraries stay untouched; the removed trees cost no runtime weight (see
-# the cleanup list below).
+# 1.4.12): the debuginfo pass ran in the early builds until this opt-out
+# landed (the logs show "compressing debuginfo in: .../libLLVM.so" before
+# the strip pass), and the tauri-cli panic (SIGABRT) surfaced in two of
+# them (the other early failures were unrelated to it). A module-level
+# strip:false did NOT stop the pass (measured: that build corrupted
+# libLLVM anyway), and a failed eu-strip leaves the file counted as
+# changed in the builder cache diff, so a later module's pass
+# re-processes it (observed: the Node-module pass hit the Rust driver
+# library after the Rust-module pass failed on it) — hence the top-level
+# opt-out. strip: false is the parser default and kept here only to
+# document the intent; the load-bearing switch is no-debuginfo: true.
+# Where stripping is safe it happens explicitly in the modules (the Rust
+# toolchain binaries; the app binary and the runtime node in the qwen-code
+# module) - only the rust-dist libraries stay untouched; the removed
+# trees cost no runtime weight (see the cleanup list below).
 build-options:
   strip: false
   no-debuginfo: true
@@ -183,10 +184,10 @@ modules:
         /app/share/com.alibaba.qwen-code/runtime/qwen-code/node/bin/node
       # prepare-runtime.js wrote checksums.json before these build commands
       # ran, and the strip above changes the bundled Node binary — regenerate
-      # the list so it matches the shipped tree (same walk/hash/format as
-      # writeChecksums() in prepare-runtime.js).
-      - cd /app/share/com.alibaba.qwen-code/runtime/qwen-code
-        && /app/node/bin/node -e 'const fs=require("fs"),path=require("path"),crypto=require("crypto");const root=process.cwd();const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap((e)=>{const a=path.join(d,e.name);return e.isDirectory()?walk(a):[a];}).sort();const checksums={};for(const f of walk(root)){const rel=path.relative(root,f).split(path.sep).join("/");if(rel==="checksums.json")continue;checksums[rel]=crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");}fs.writeFileSync(path.join(root,"checksums.json"),JSON.stringify(checksums,null,2)+"\n");'
+      # the list via the script's own --refresh-checksums mode so it matches
+      # the shipped tree.
+      - node packages/desktop/scripts/prepare-runtime.js --refresh-checksums
+        /app/share/com.alibaba.qwen-code/runtime/qwen-code
       - install -Dm644 com.alibaba.qwen-code.desktop
         /app/share/applications/com.alibaba.qwen-code.desktop
       - install -Dm644 com.alibaba.qwen-code.metainfo.xml
