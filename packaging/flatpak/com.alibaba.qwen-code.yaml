@@ -227,9 +227,11 @@ modules:
         commands:
           - 'export QWEN_DESKTOP_RUNTIME_DIR=/app/share/com.alibaba.qwen-code/runtime/qwen-code'
           # The in-app updater polls desktop-latest.json and would try to
-          # install an AppImage into the read-only /app; the hard off-switch
-          # (QWEN_DESKTOP_DISABLE_UPDATES, main.rs, upstream #12575) keeps
-          # the Flatpak install on the flatpak update channel only.
+          # install an AppImage into the read-only /app. Setting the
+          # QWEN_DESKTOP_DISABLE_UPDATES switch (main.rs, upstream #12575)
+          # suppresses the automatic startup update check that feeds that
+          # flow, so the Flatpak install stays on the flatpak update
+          # channel.
           - 'export QWEN_DESKTOP_DISABLE_UPDATES=1'
           - 'exec /app/bin/qwen-code-desktop "$@"'
       # CLI entry point on PATH (the runtime's own launcher resolves ROOT
