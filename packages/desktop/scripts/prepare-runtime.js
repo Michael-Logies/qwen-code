@@ -410,9 +410,7 @@ function stageNodePty(desktopTarget) {
     return;
   }
   const { specs } = packageSpecResult;
-  const installDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
-  );
+  let installDir;
   // Sandboxed builds cannot reach the registry. Under the offline gate the
   // two pinned tarballs are staged in the build directory (the Flatpak
   // manifest points QWEN_DESKTOP_PTY_TARBALLS at the exact versions the
@@ -458,6 +456,11 @@ function stageNodePty(desktopTarget) {
     }
   }
   try {
+    // created after the validations above: a bad QWEN_DESKTOP_PTY_TARBALLS
+    // must not leave an empty throwaway directory behind.
+    installDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
+    );
     // cwd is the empty prefix directory so npm resolves no package.json of its
     // own, and --force is what lets npm fetch a prebuild whose os/cpu do not
     // match this machine.

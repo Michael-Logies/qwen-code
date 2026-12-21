@@ -1,5 +1,5 @@
 diff --git a/packages/desktop/scripts/prepare-runtime.js b/packages/desktop/scripts/prepare-runtime.js
-index 6d4ee54a30..925fb87735 100755
+index 6d4ee54a30..17ece3e2ee 100755
 --- a/packages/desktop/scripts/prepare-runtime.js
 +++ b/packages/desktop/scripts/prepare-runtime.js
 @@ -229,15 +229,70 @@ async function installNodeRuntime(destination, desktopTarget) {
@@ -120,10 +120,14 @@ index 6d4ee54a30..925fb87735 100755
        }
      }
      extractNodeArchive(archivePath, temporaryRoot);
-@@ -331,6 +413,50 @@ function stageNodePty(desktopTarget) {
-   const installDir = fs.mkdtempSync(
-     path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
-   );
+@@ -328,10 +410,57 @@ function stageNodePty(desktopTarget) {
+     return;
+   }
+   const { specs } = packageSpecResult;
+-  const installDir = fs.mkdtempSync(
+-    path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
+-  );
++  let installDir;
 +  // Sandboxed builds cannot reach the registry. Under the offline gate the
 +  // two pinned tarballs are staged in the build directory (the Flatpak
 +  // manifest points QWEN_DESKTOP_PTY_TARBALLS at the exact versions the
@@ -169,9 +173,15 @@ index 6d4ee54a30..925fb87735 100755
 +    }
 +  }
    try {
++    // created after the validations above: a bad QWEN_DESKTOP_PTY_TARBALLS
++    // must not leave an empty throwaway directory behind.
++    installDir = fs.mkdtempSync(
++      path.join(os.tmpdir(), 'qwen-desktop-node-pty-'),
++    );
      // cwd is the empty prefix directory so npm resolves no package.json of its
      // own, and --force is what lets npm fetch a prebuild whose os/cpu do not
-@@ -348,7 +474,11 @@ function stageNodePty(desktopTarget) {
+     // match this machine.
+@@ -348,7 +477,11 @@ function stageNodePty(desktopTarget) {
          '--force',
          '--no-audit',
          '--no-fund',
