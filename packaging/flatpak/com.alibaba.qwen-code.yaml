@@ -116,7 +116,7 @@ modules:
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         # stageNodePty installs the pinned Web-Terminal PTY prebuild from the
         # registry; under the offline gate the script installs these local
-        # tarballs instead (the exact versions the desktop package.json's
+        # tarballs instead (the exact versions the root package.json's
         # optionalDependencies pin — they are staged by the generated pnpm
         # sources below).
         QWEN_DESKTOP_PTY_TARBALLS: '/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-1.2.0-beta.10.tgz:/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-linux-x64-1.2.0-beta.10.tgz'
