@@ -191,9 +191,9 @@ modules:
       # updater feed (desktop-latest.json) — Flatpak installs bypass the
       # Tauri updater, so this x-checker-data is the Flatpak update channel.
       # A new tag also means regenerating the three generated-sources files
-      # against the new tag's lockfiles (one flatpak-node-generator run per
-      # lockfile, plus the Playwright archive strip) and updating the
-      # hand-maintained version strings and Node tarball hashes.
+      # against the new tag's lockfiles (one flatpak-node-generator pnpm
+      # run per lockfile, plus the hand update of the version strings and
+      # Node tarball hashes).
       - type: 'git'
         url: 'https://github.com/QwenLM/qwen-code.git'
         tag: 'desktop-v0.30.8'
@@ -252,9 +252,10 @@ modules:
       # pnpm sources — nothing here downloads or launches a browser.
       # Reproducing generated-sources-pnpm.json verbatim needs two
       # non-default generator switches:
-      #   flatpak-node-generator_pnpm --no-playwright-browsers
+      #   flatpak-node-generator pnpm --no-playwright-browsers
       #   --pnpm-store-version v11 pnpm-lock.yaml
-      # (pnpm 11 store layout; no browser archives).
+      # (pnpm 11 store layout; the browser archives are simply not
+      # generated in the first place, not stripped afterwards).
       - 'generated-sources-pnpm.json'
       - 'generated-sources-npm-desktop.json'
       - 'generated-sources-cargo.json'
