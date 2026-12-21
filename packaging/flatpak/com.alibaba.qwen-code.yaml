@@ -4,6 +4,12 @@ runtime-version: '49'
 sdk: org.gnome.Sdk
 command: qwen-code
 separate-locales: false
+# Runtime pin: any GNOME runtime >= 49 ships webkit2gtk-4.1 (freedesktop
+# does not); GNOME 50/51 should work identically (same missing Rust/Node
+# Sdk extensions) but are untested for this draft. GNOME 49 reached EOL on
+# 2026-10-18 - flatpak warns on launch, and the Flathub lint escalates it
+# once runtime 52 is current - so a follow-up bump to 51 is the expected
+# next step.
 # QwenLM/qwen-code#13924, finding 1: flatpak-builder's eu-strip
 # post-processing corrupts the rust-dist libLLVM.so — it silently produces
 # a PT_LOAD-less ELF (11 program headers, all NULL; rustc then dies with
@@ -111,8 +117,9 @@ modules:
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         # stageNodePty installs the pinned Web-Terminal PTY prebuild from the
         # registry; under the offline gate the script installs these local
-        # tarballs instead (the exact versions the lockfile pins — they are
-        # staged by the generated pnpm sources below).
+        # tarballs instead (the exact versions the desktop package.json's
+        # optionalDependencies pin — they are staged by the generated pnpm
+        # sources below).
         QWEN_DESKTOP_PTY_TARBALLS: '/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-1.2.0-beta.10.tgz:/run/build/qwen-code/flatpak-node/pnpm-tarballs/@lydell__node-pty-linux-x64-1.2.0-beta.10.tgz'
     build-commands:
       # pnpm itself, pinned to the repo's packageManager version (--offline:
