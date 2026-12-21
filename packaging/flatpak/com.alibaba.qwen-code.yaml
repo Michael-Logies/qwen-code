@@ -191,9 +191,11 @@ modules:
       # updater feed (desktop-latest.json) — Flatpak installs bypass the
       # Tauri updater, so this x-checker-data is the Flatpak update channel.
       # A new tag also means regenerating the three generated-sources files
-      # against the new tag's lockfiles (one flatpak-node-generator pnpm
-      # run per lockfile, plus the hand update of the version strings and
-      # Node tarball hashes).
+      # against the new tag's lockfiles (one flatpak-node-generator run per
+      # lockfile — pnpm, npm, cargo — plus the hand update of the version
+      # strings and Node tarball hashes; bump the Node version only together
+      # with its dist tarball hashes, or the offline gate fails with a
+      # misleading "SHASUMS256.txt is missing").
       - type: 'git'
         url: 'https://github.com/QwenLM/qwen-code.git'
         tag: 'desktop-v0.30.8'
