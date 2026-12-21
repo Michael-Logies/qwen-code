@@ -181,6 +181,12 @@ modules:
       - strip --strip-all /app/bin/qwen-code-desktop
       - strip --strip-all
         /app/share/com.alibaba.qwen-code/runtime/qwen-code/node/bin/node
+      # prepare-runtime.js wrote checksums.json before these build commands
+      # ran, and the strip above changes the bundled Node binary — regenerate
+      # the list so it matches the shipped tree (same walk/hash/format as
+      # writeChecksums() in prepare-runtime.js).
+      - cd /app/share/com.alibaba.qwen-code/runtime/qwen-code
+        && /app/node/bin/node -e 'const fs=require("fs"),path=require("path"),crypto=require("crypto");const root=process.cwd();const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap((e)=>{const a=path.join(d,e.name);return e.isDirectory()?walk(a):[a];}).sort();const checksums={};for(const f of walk(root)){const rel=path.relative(root,f).split(path.sep).join("/");if(rel==="checksums.json")continue;checksums[rel]=crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");}fs.writeFileSync(path.join(root,"checksums.json"),JSON.stringify(checksums,null,2)+"\n");'
       - install -Dm644 com.alibaba.qwen-code.desktop
         /app/share/applications/com.alibaba.qwen-code.desktop
       - install -Dm644 com.alibaba.qwen-code.metainfo.xml
@@ -200,6 +206,10 @@ modules:
       # NOTE: these version numbers must be kept in sync with the Tauri
       # updater feed (desktop-latest.json) — Flatpak installs bypass the
       # Tauri updater, so this x-checker-data is the Flatpak update channel.
+      # A new tag also means regenerating the three generated-sources files
+      # against the new tag's lockfiles (one flatpak-node-generator run per
+      # lockfile, plus the Playwright archive strip) and updating the
+      # hand-maintained version strings and Node tarball hashes.
       - type: git
         url: https://github.com/QwenLM/qwen-code.git
         tag: desktop-v0.30.8
