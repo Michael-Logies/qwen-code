@@ -236,12 +236,14 @@ async function installNodeRuntime(destination, desktopTarget) {
   // missing archive fails with instructions rather than downloading. Released
   // Node distributions are immutable, so a cached checksum list stays
   // authoritative. Without the flag the network fetch sequence and results
-  // are unchanged: the cached checksums are dropped and re-fetched, and the
-  // archive downloads on miss. Two deliberate, documented differences: a
-  // networked run now persists the fetched checksum list into the cache
-  // (preparing the machine for later offline builds), and a checksum list
-  // that does not name this archive aborts before the download instead of
-  // failing afterwards and deleting the cached archive.
+  // are unchanged: the checksum list is re-fetched and the archive downloads
+  // on miss. Three deliberate, documented differences: a networked run keeps
+  // the cached checksum list until the fresh fetch has succeeded (a failed
+  // fetch must not cost the offline build its list), it persists the freshly
+  // fetched list into the cache — on a cache hit too, replacing a stale
+  // list — to prepare the machine for later offline builds, and a checksum
+  // list that does not name this archive aborts before the download instead
+  // of failing afterwards and deleting the cached archive.
   const offlineMode = process.env.QWEN_DESKTOP_OFFLINE === '1';
   const temporaryRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), 'qwen-desktop-node-'),
@@ -261,7 +263,6 @@ async function installNodeRuntime(destination, desktopTarget) {
       }
       checksums = fs.readFileSync(cachedChecksumsPath, 'utf8');
     } else {
-      fs.rmSync(cachedChecksumsPath, { force: true });
       await download(`${downloadRoot}/SHASUMS256.txt`, checksumsPath);
       checksums = fs.readFileSync(checksumsPath, 'utf8');
     }
@@ -304,10 +305,17 @@ async function installNodeRuntime(destination, desktopTarget) {
       console.log(`Using cached Node.js runtime ${archiveName}`);
       // A cache-hit path skips the persist block below, so a networked run
       // whose only job is "populate the cache" would leave the checksum list
-      // missing when the archive was already cached — write it here too.
-      if (!offlineMode && !fs.existsSync(cachedChecksumsPath)) {
+      // missing or stale when the archive was already cached — write the
+      // freshly fetched list here too, by the same replace-by-rename rule.
+      if (!offlineMode) {
         fs.mkdirSync(cacheDir, { recursive: true });
-        fs.copyFileSync(checksumsPath, cachedChecksumsPath);
+        const temporaryChecksumsPath = `${cachedChecksumsPath}.${process.pid}.tmp`;
+        try {
+          fs.copyFileSync(checksumsPath, temporaryChecksumsPath);
+          fs.renameSync(temporaryChecksumsPath, cachedChecksumsPath);
+        } finally {
+          fs.rmSync(temporaryChecksumsPath, { force: true });
+        }
       }
     } else if (offlineMode) {
       if (archiveWasCached) {
@@ -514,7 +522,9 @@ function stageNodePty(desktopTarget) {
       );
     }
   } finally {
-    fs.rmSync(installDir, { recursive: true, force: true });
+    // A throwing mkdtempSync above leaves installDir undefined; removing
+    // "nothing" must not replace that error with a TypeError.
+    if (installDir) fs.rmSync(installDir, { recursive: true, force: true });
   }
 }
 

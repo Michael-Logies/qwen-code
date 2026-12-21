@@ -2009,7 +2009,10 @@ globalThis.fetch = async (url) => {
     ? process.env.QWEN_TEST_NODE_CHECKSUMS
     : process.env.QWEN_TEST_NODE_ARCHIVE;
   fs.appendFileSync(process.env.QWEN_TEST_FETCH_LOG, value + '\\n');
-  return new Response(fs.readFileSync(source), { status: 200 });
+  const status = value.endsWith('/SHASUMS256.txt')
+    ? Number(process.env.QWEN_TEST_NODE_CHECKSUMS_STATUS || 200)
+    : 200;
+  return new Response(fs.readFileSync(source), { status });
 };
 `,
   );
@@ -2198,8 +2201,71 @@ globalThis.fetch = async (url) => {
   );
   // The prepared-cache contract persists the fetched checksum list next to
   // the archive (the offline path reuses it; released distributions are
-  // immutable), so the poisoned list above ends up replaced by the fresh one.
-  assert.equal(fs.existsSync(path.join(cacheDir, 'SHASUMS256.txt')), true);
+  // immutable), so the poisoned list above ends up replaced by the fresh
+  // one — content, not mere existence.
+  const cachedListPath = path.join(cacheDir, 'SHASUMS256.txt');
+  const freshList = fs.readFileSync(checksumsPath, 'utf8');
+  const cachedList = fs.readFileSync(cachedListPath, 'utf8');
+  assert.equal(cachedList, freshList);
+  assert.equal(
+    cachedList.includes(poisonedHash),
+    false,
+    'the poisoned hash must not survive the networked run',
+  );
+
+  // A failed checksum fetch must leave the prepared cache as it was: the
+  // offline build reads that list, and the networked run used to delete it
+  // before the fetch.
+  const failedFetch = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env: { ...env, QWEN_TEST_NODE_CHECKSUMS_STATUS: '500' },
+  });
+  assert.equal(failedFetch.status, 1, failedFetch.stderr);
+  assert.match(failedFetch.stderr, /SHASUMS256\.txt: HTTP 500/);
+  assert.equal(fs.readFileSync(cachedListPath, 'utf8'), freshList);
+
+  // A cache hit with the list missing must write it back: the download path
+  // is skipped, so this is the only run that can prepare the cache for the
+  // offline build when the archive is already there. A hit with a STALE list
+  // must replace it — the write-back is not gated on the list being absent.
+  fs.rmSync(cachedListPath, { force: true });
+  const cacheHitWritesList = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(cacheHitWritesList.status, 0, cacheHitWritesList.stderr);
+  assert.match(cacheHitWritesList.stdout, /Using cached Node\.js runtime/);
+  assert.equal(fs.readFileSync(cachedListPath, 'utf8'), freshList);
+  fs.writeFileSync(cachedListPath, `${poisonedHash}  ${archiveName}\n`);
+  const cacheHitReplacesList = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(cacheHitReplacesList.status, 0, cacheHitReplacesList.stderr);
+  assert.equal(fs.readFileSync(cachedListPath, 'utf8'), freshList);
+
+  // A foreign list in a NETWORKED run aborts before the download as well,
+  // and costs neither the good cached archive nor the cached list: without
+  // the pre-download guard this run would validate the archive against the
+  // foreign list, delete it as "corrupt" and fetch a new one.
+  fs.writeFileSync(checksumsPath, 'deadbeef  node-v99.0.0.tar.gz\n');
+  fs.rmSync(fetchLog, { force: true });
+  const networkedForeign = spawnSync(process.execPath, [testScript], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(networkedForeign.status, 1, networkedForeign.stderr);
+  assert.match(networkedForeign.stderr, /does not list/);
+  assert.match(networkedForeign.stderr, /freshly fetched checksum list/);
+  assert.equal(fs.existsSync(cachedArchivePath), true);
+  assert.equal(fs.readFileSync(cachedListPath, 'utf8'), freshList);
+  const foreignFetches = fs.readFileSync(fetchLog, 'utf8').trim().split('\n');
+  assert.deepEqual(
+    foreignFetches.filter((url) => url.endsWith(archiveName)),
+    [],
+    'a foreign checksum list must abort before the archive download',
+  );
+  fs.writeFileSync(checksumsPath, freshList);
 
   // --- Sandboxed-build contract: QWEN_DESKTOP_OFFLINE=1 (as the Flatpak
   // manifest sets it). Every scenario arms the fetch mock, so any accidental
@@ -2245,9 +2311,13 @@ globalThis.fetch = async (url) => {
     offlineNpmCalls.some(
       (npmArgs) =>
         npmArgs.includes('--offline') &&
-        npmArgs.filter((arg) => arg.endsWith('.tgz')).length === 2,
+        npmArgs.filter((arg) => arg.endsWith('.tgz')).length === 2 &&
+        npmArgs
+          .filter((arg) => arg.endsWith('.tgz'))
+          .every((arg) => stagedTarballs.includes(arg)) &&
+        npmArgs.filter((arg) => arg.startsWith('@lydell/')).length === 0,
     ),
-    'the offline PTY install must use --offline with the staged tarballs',
+    'the offline PTY install must use --offline with the staged tarballs only',
   );
 
   // Missing checksum list: clear instruction, no network attempt.
